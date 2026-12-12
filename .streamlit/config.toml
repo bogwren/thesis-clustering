@@ -1,0 +1,21 @@
+[theme]
+base = "light"
+primaryColor = "#7A1E2C"
+backgroundColor = "#F6F0E1"
+secondaryBackgroundColor = "#EDE3CC"
+textColor = "#2B2118"                
+linkColor = "#2F5D46"
+borderColor = "#D6C7A4"
+showWidgetBorder = true
+baseRadius = "0.4rem"
+buttonRadius = "full"
+font = "sans-serif"
+headingFont = "'Cormorant Garamond':https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500..700;1,500..700&display=swap"
+headingFontWeights = 400
+baseFontSize = 15
+
+[server]
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
