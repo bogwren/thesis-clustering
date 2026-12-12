@@ -116,7 +116,7 @@ ks = info["ks"]
 groups = sorted(docs["ddc2"].unique())
 decades = sorted(docs["Decade"].unique())
 
-st.title("Thesis Explorer")
+st.title("Thesis Explorer", anchor=False)
 st.write("Explore 8,002 British PhD theses, see how a computer groups them, "
          "and compare that with how librarians classify them.")
 
@@ -124,3 +124,40 @@ c1, c2, c3, c4 = st.columns([1, 1, 1, 3])
 c1.caption(f"Universities  \n**{docs['Institution'].nunique()}**")
 c2.caption(f"Years  \n**{decades[0]} to {decades[-1]}**")
 c3.caption(f"Library groups  \n**{len(groups)}**")
+
+tab_map = st.tabs(["Map"])[0]
+
+with tab_map:
+    left, right = st.columns([1, 3])
+    rep = left.selectbox("Text representation", reps, format_func=NAMES.get)
+    color_by = left.radio("Colour by", ["Library group (DDC2)", "Library group (DDC1)", "Cluster",
+                                        "Agreement with library", "Decade"])
+    use_clusters = color_by in ["Cluster", "Agreement with library"]
+    algo = left.selectbox("Clustering algorithm", list(ALGOS), format_func=ALGOS.get, disabled=not use_clusters)
+    k = None
+    if algo != "hdbscan":
+        k = left.select_slider("Number of clusters", ks, value=4, disabled=not use_clusters)
+    decade_range = left.select_slider("Decades", decades, value=(decades[0], decades[-1]))
+    dot_size = left.slider("Dot size", 2, 9, 4)
+
+    if algo == "hdbscan":
+        cluster_col = f"cl_{rep}_hdbscan"
+    else:
+        cluster_col = f"cl_{rep}_{algo}_{k}"
+    cluster_terms = get_cluster_terms(rep, algo, k)
+    cluster_names = {}
+    for row in cluster_terms.itertuples():
+        cluster_names[row.cluster] = " · ".join(w.strip() for w in row.terms.split(",")[:3])
+
+    if color_by == "Library group (DDC2)":
+        labels = docs["ddc2"]
+    elif color_by == "Library group (DDC1)":
+        labels = docs["ddc1"]
+    elif color_by == "Decade":
+        labels = docs["Decade"]
+    elif color_by == "Cluster":
+        labels = docs[cluster_col].map(lambda c: "noise" if c == -1 else f"{c}: {cluster_names.get(c, '')}")
+    else:
+        same = majority_label(cluster_col) == docs["ddc2"]
+        labels = pd.Series(np.where(same, "agrees", "disagrees"), index=docs.index)
+        labels[docs[cluster_col] == -1] = "noise"
