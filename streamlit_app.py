@@ -1,0 +1,126 @@
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+from matplotlib import font_manager
+from wordcloud import WordCloud
+
+st.set_page_config(page_title="Thesis Explorer", layout="wide")
+
+DATA = Path(__file__).parent / "app_data"
+
+INK = "#2B2118"
+PAPER = "#F6F0E1"
+CARD = "#FFFDF6"
+LINE = "#D6C7A4"
+RED = "#7A1E2C"
+GREEN = "#2F5D46"
+GOLD = "#B8862B"
+PALE = "#CDBE9C"
+COLORS = ["#7A1E2C", "#2F5D46", "#B8862B", "#2C4A6E", "#6B3E66", "#3E7C78",
+          "#A0522D", "#6B7A2F", "#5B6470", "#B5656B", "#8C6A3F", "#4F3B2F"]
+
+NAMES = {"doc2vec": "doc2vec", "glove": "GloVe", "tfidf": "TF-IDF", "sbert": "Sentence-BERT"}
+ALGOS = {"ward": "Ward", "kmeans": "k-means", "gmm": "Gaussian mixture", "hdbscan": "HDBSCAN"}
+VERDICT_COLORS = {"model_error": RED, "debatable_label": GOLD, "interdisciplinary": GREEN}
+SERIF_FONT = font_manager.findfont("DejaVu Serif")
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Special+Elite&family=Caveat:wght@500&display=swap');
+.card {padding: .8rem 1rem; margin-bottom: .8rem; background: #FFFDF6; border: 1px solid #D6C7A4;}
+.card b, .item b {font-family: 'Special Elite', monospace; font-weight: 400;}
+.item {padding: .7rem 0; border-bottom: 1px solid #D6C7A4;}
+a {color: #2F5D46;}
+.small {color: #6B5B45; font-size: .85rem;}
+.note {font-family: 'Caveat', cursive; font-size: 1.3rem; color: #2C4A6E;}
+.stamp {display: inline-block; padding: 0 6px; margin-right: 6px; font-size: .75rem;
+        text-transform: uppercase; border: 1px solid currentColor;}
+</style>
+""", unsafe_allow_html=True)
+
+
+@st.cache_data
+def load_data():
+    docs = pd.read_parquet(DATA / "docs.parquet")
+    docs["Decade"] = docs["Decade"].astype(str)
+    metrics = pd.read_csv(DATA / "metrics.csv")
+    terms = pd.read_csv(DATA / "cluster_terms.csv")
+    with open(DATA / "info.json") as f:
+        info = json.load(f)
+    return docs, metrics, terms, info
+
+
+@st.cache_data
+def load_cases():
+    path = DATA / "error_cases.csv"
+    if path.exists():
+        return pd.read_csv(path).fillna("")
+    return None
+
+
+@st.cache_resource
+def load_vectors(name):
+    vectors = np.load(DATA / f"vec_{name}.npy").astype(np.float32)
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+@st.cache_data
+def make_word_cloud(weights, color):
+    cloud = WordCloud(width=520, height=300, mode="RGBA", background_color=None, max_words=40,
+                      font_path=SERIF_FONT, color_func=lambda *args, **kwargs: color, random_state=1)
+    return cloud.generate_from_frequencies(weights).to_array()
+
+
+def get_cluster_terms(rep, algo, k):
+    rows = terms[(terms["representation"] == rep) & (terms["algorithm"] == algo)]
+    if algo == "hdbscan":
+        rows = rows[rows["k"].isna()]
+    else:
+        rows = rows[rows["k"] == k]
+    return rows.sort_values("size", ascending=False)
+
+
+def majority_label(cluster_col):
+    in_clusters = docs[docs[cluster_col] != -1]
+    labels = in_clusters.groupby(cluster_col)["ddc2"].agg(lambda s: s.value_counts().index[0])
+    return docs[cluster_col].map(labels)
+
+
+def card(title, details, text=""):
+    st.markdown(f'<div class="card"><b>{title}</b><br><span class="small">{details}</span><br>{text}</div>',
+                unsafe_allow_html=True)
+
+
+def item(title, details, text=""):
+    st.markdown(f'<div class="item"><b>{title}</b><br><span class="small">{details}</span><br>{text}</div>',
+                unsafe_allow_html=True)
+
+
+def link(url):
+    if str(url).startswith("http"):
+        return f' · <a href="{url}" target="_blank">EThOS record</a>'
+    return ""
+
+
+docs, metrics, terms, info = load_data()
+cases = load_cases()
+reps = info["representations"]
+ks = info["ks"]
+groups = sorted(docs["ddc2"].unique())
+decades = sorted(docs["Decade"].unique())
+
+st.title("Thesis Explorer")
+st.write("Explore 8,002 British PhD theses, see how a computer groups them, "
+         "and compare that with how librarians classify them.")
+
+c1, c2, c3, c4 = st.columns([1, 1, 1, 3])
+c1.caption(f"Universities  \n**{docs['Institution'].nunique()}**")
+c2.caption(f"Years  \n**{decades[0]} to {decades[-1]}**")
+c3.caption(f"Library groups  \n**{len(groups)}**")

@@ -1,0 +1,1 @@
+{"representations": ["doc2vec", "glove", "tfidf", "sbert"], "ks": [3, 4, 6, 8, 11], "n_docs": 8002}
