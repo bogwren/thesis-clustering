@@ -128,7 +128,7 @@ c3.caption(f"Library groups  \n**{len(groups)}**")
 STOPWORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
              "of", "on", "or", "that", "the", "to", "with", "this", "was", "were", "has", "have"}
 
-tab_map, tab_list = st.tabs(["Map", "Search"])
+tab_map, tab_list, tab_game = st.tabs(["Map", "Search", "Quiz"])
 
 with tab_map:
     left, right = st.columns([1, 3])
@@ -303,7 +303,84 @@ with tab_list:
             with st.expander("Abstract"):
                 text = getattr(row, abstract_col)
                 if len(text) >= 1200:
-                    text = text + " …"
+                    text = text + "…"
                 st.write(text)
         columns = ["doc_id", "Title", "Institution", "Decade", "ddc2", "EThOS_URL", "similarity"]
         st.download_button("Download the list (CSV)", found[columns].to_csv(index=False), "reading_list.csv", "text/csv")
+
+# Quiz
+def model_guess(i):
+    vectors = load_vectors("doc2vec")
+    sims = vectors @ vectors[i]
+    sims[i] = -1
+    nearest = np.argsort(-sims)[:15]
+    votes = docs["ddc2"].iloc[nearest].value_counts()
+    return votes.index[0], int(votes.iloc[0])
+
+
+def new_thesis():
+    game = st.session_state.game
+    for _ in range(200):
+        i = int(np.random.randint(len(docs)))
+        guess, n_votes = model_guess(i)
+        truth = docs["ddc2"].iloc[i]
+        if not game["hard"]:
+            break
+        if guess != truth or n_votes < 9:
+            break
+    game["thesis"] = i
+    game["guess"] = guess
+    game["votes"] = n_votes
+    game["answer"] = None
+
+
+if "game" not in st.session_state:
+    st.session_state.game = {"thesis": None, "hard": False, "answer": None,
+                             "you": 0, "model": 0, "rounds": 0}
+
+with tab_game:
+    game = st.session_state.game
+    hard = st.toggle("Hard mode", help="Only theses where the model is wrong or unsure")
+    if game["thesis"] is None or game["hard"] != hard:
+        game["hard"] = hard
+        new_thesis()
+
+    s1, s2, s3 = st.columns(3)
+    s1.metric("You", game["you"])
+    s2.metric("Model", game["model"])
+    s3.metric("Rounds", game["rounds"])
+
+    row = docs.iloc[game["thesis"]]
+    truth = row["ddc2"]
+    st.subheader(row["Title"], anchor=False)
+    st.caption(f"{row['Institution']}, {row['Decade']}")
+    text = row[abstract_col]
+    if len(text) >= 1200:
+        text = text + "…"
+    st.write(text)
+
+    choice = st.radio("Which library group is this thesis filed under?", groups,
+                      index=None, key=f"choice_{game['thesis']}")
+    with st.container(horizontal=True, gap="small"):
+        check = st.button("Check", disabled=choice is None or game["answer"] is not None)
+        next_one = st.button("Next thesis")
+
+    if check:
+        game["answer"] = choice
+        game["rounds"] += 1
+        if choice == truth:
+            game["you"] += 1
+        if game["guess"] == truth:
+            game["model"] += 1
+        st.rerun()
+
+    if next_one:
+        new_thesis()
+        st.rerun()
+
+    if game["answer"] is not None:
+        if game["answer"] == truth:
+            st.success(f"Correct. The library filed it under {truth}.")
+        else:
+            st.error(f"Not this time. The library filed it under {truth}.")
+        st.write(f"The model guessed {game['guess']}: {game['votes']} of the 15 most similar theses are in that group.")
