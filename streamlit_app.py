@@ -128,7 +128,7 @@ c3.caption(f"Library groups  \n**{len(groups)}**")
 STOPWORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
              "of", "on", "or", "that", "the", "to", "with", "this", "was", "were", "has", "have"}
 
-tab_map, tab_list, tab_game = st.tabs(["Map", "Search", "Quiz"])
+tab_map, tab_list, tab_game, tab_results = st.tabs(["Map", "Search", "Quiz", "Results"])
 
 with tab_map:
     left, right = st.columns([1, 3])
@@ -384,3 +384,79 @@ with tab_game:
         else:
             st.error(f"Not this time. The library filed it under {truth}.")
         st.write(f"The model guessed {game['guess']}: {game['votes']} of the 15 most similar theses are in that group.")
+
+# Results
+LEVELS = {"3 main classes (ddc1)": "ddc1", "4 groups (ddc2)": "ddc2", "Detailed subjects (ddc3)": "ddc3"}
+SCORES = {"majority_acc": "Majority accuracy", "one_to_one_acc": "One-to-one accuracy", "ari": "ARI", "nmi": "NMI"}
+
+with tab_results:
+    st.subheader("Clusters against the library", anchor=False)
+    st.write("We ran four clustering algorithms on four representations and compared every result "
+             "with the Dewey groups the library assigned. Choose a label level and a number of clusters "
+             "to see how each pair did.")
+
+    r1, r2 = st.columns(2)
+    level_name = r1.selectbox("Compare with", list(LEVELS), index=1, key="results_level")
+    level = LEVELS[level_name]
+    k = r2.select_slider("Number of clusters", options=info["ks"], value=4, key="results_k")
+
+    chosen = metrics[(metrics["label_level"] == level) & ((metrics["k"] == k) | (metrics["algorithm"] == "hdbscan"))]
+    chosen = chosen.sort_values("ari", ascending=False)
+
+    best = chosen.iloc[0]
+    st.write(f"At these settings, **{NAMES[best['representation']]} + {ALGOS[best['algorithm']]}** "
+             f"comes closest to the library's groups.")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("ARI", f"{best['ari']:.3f}")
+    m2.metric("NMI", f"{best['nmi']:.3f}")
+    m3.metric("One-to-one accuracy", f"{best['one_to_one_acc']:.1%}")
+
+    table = pd.DataFrame({
+        "Representation": chosen["representation"].map(NAMES),
+        "Algorithm": chosen["algorithm"].map(ALGOS),
+        "Clusters": chosen["clusters"],
+        "Coverage": chosen["coverage"].round(2),
+        "ARI": chosen["ari"].round(3),
+        "NMI": chosen["nmi"].round(3),
+        "Majority acc.": chosen["majority_acc"].round(3),
+        "One-to-one acc.": chosen["one_to_one_acc"].round(3),
+        "Silhouette": chosen["silhouette"].round(3),
+    })
+    st.dataframe(table, hide_index=True, width="stretch")
+
+    st.subheader("Which pair works best", anchor=False)
+    heat = table.pivot_table(index="Representation", columns="Algorithm", values="ARI")
+    fig_heat = px.imshow(heat, text_auto=".2f", color_continuous_scale=[PAPER, GREEN], zmin=0, zmax=1, aspect="auto")
+    fig_heat.update_layout(height=300, paper_bgcolor=PAPER, plot_bgcolor=PAPER, font=dict(color=INK),
+                           coloraxis_showscale=False, xaxis_title="", yaxis_title="",
+                           margin=dict(l=10, r=10, t=10, b=10))
+    st.plotly_chart(fig_heat, width="stretch")
+    st.write("Each cell shows the ARI for one pair. When a whole row is darker than the others, "
+             "the choice of representation matters more than the choice of algorithm.")
+
+    st.subheader("How the scores change with more clusters", anchor=False)
+    c1, c2 = st.columns(2)
+    rep = c1.selectbox("Representation", info["representations"], format_func=NAMES.get, key="results_rep")
+    algo = c2.selectbox("Algorithm", ["ward", "kmeans", "gmm"], format_func=ALGOS.get, key="results_algo")
+    line = metrics[(metrics["representation"] == rep) & (metrics["algorithm"] == algo) & (metrics["label_level"] == level)]
+    line = line.sort_values("k")
+    fig_line = go.Figure()
+    for color, (col, label) in zip(COLORS, SCORES.items()):
+        fig_line.add_trace(go.Scatter(x=line["k"], y=line[col], mode="lines+markers", name=label,
+                                      line=dict(color=color, width=2)))
+    fig_line.update_layout(height=380, paper_bgcolor=PAPER, plot_bgcolor=PAPER, font=dict(color=INK),
+                           xaxis=dict(title="Number of clusters", tickvals=info["ks"], gridcolor=LINE),
+                           yaxis=dict(title="Score", range=[0, 1], gridcolor=LINE),
+                           margin=dict(l=10, r=10, t=10, b=10))
+    st.plotly_chart(fig_line, width="stretch")
+    st.write("Majority accuracy keeps climbing as we add clusters, because smaller clusters are easier to label "
+             "correctly. One-to-one accuracy drops once there are more clusters than real groups, "
+             "so it gives a more honest picture.")
+
+    st.subheader("Every result", anchor=False)
+    st.write("This is the full table from the notebook, with every combination we tried.")
+    full = metrics.copy()
+    full["representation"] = full["representation"].map(NAMES)
+    full["algorithm"] = full["algorithm"].map(ALGOS)
+    st.dataframe(full.round(3), hide_index=True, width="stretch", height=300)
+    st.download_button("Download all scores (CSV)", metrics.to_csv(index=False), "metrics.csv", "text/csv")
