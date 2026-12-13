@@ -128,8 +128,7 @@ c3.caption(f"Library groups  \n**{len(groups)}**")
 STOPWORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
              "of", "on", "or", "that", "the", "to", "with", "this", "was", "were", "has", "have"}
 
-tab_map, tab_list, tab_game, tab_results = st.tabs(["Map", "Search", "Quiz", "Results"])
-
+tab_about, tab_map, tab_list, tab_game, tab_results = st.tabs(["About", "Map", "Search", "Quiz", "Results"])
 with tab_map:
     left, right = st.columns([1, 3])
     rep = left.selectbox("Text representation", reps, format_func=NAMES.get)
@@ -460,3 +459,83 @@ with tab_results:
     full["algorithm"] = full["algorithm"].map(ALGOS)
     st.dataframe(full.round(3), hide_index=True, width="stretch", height=300)
     st.download_button("Download all scores (CSV)", metrics.to_csv(index=False), "metrics.csv", "text/csv")
+
+# About
+def bar_chart(counts, height):
+    fig = px.bar(x=counts.values, y=counts.index, orientation="h", text=counts.values,
+                 color_discrete_sequence=[GREEN])
+    fig.update_traces(textposition="outside", cliponaxis=False)
+    fig.update_layout(height=height, paper_bgcolor=PAPER, plot_bgcolor=PAPER, font=dict(color=INK),
+                      xaxis=dict(title="", showticklabels=False, showgrid=False),
+                      yaxis=dict(title="", autorange="reversed"),
+                      margin=dict(l=10, r=40, t=10, b=10))
+    return fig
+
+
+with tab_about:
+    st.subheader("What this project is", anchor=False)
+    st.write("This app is part of our course project in Machine Learning. We started from the Programming Historian "
+             "lesson on clustering documents with word embeddings, repeated its experiment, and then extended it "
+             "with two more text representations, three more clustering algorithms and a wider set of metrics. "
+             "Everything heavy was computed once in a Colab notebook, and the app only reads the saved results.")
+
+    st.subheader("The dataset", anchor=False)
+    st.write(f"The data is a sample of {len(docs):,} British doctoral theses from EThOS, the British Library's "
+             "catalogue of UK PhD theses. The full catalogue holds records for more than 650,000 theses going back "
+             "to the 1700s. The lesson's authors picked theses from history, language and philosophy, and for each "
+             "one we have the title, the abstract, the university, the decade it was awarded and the subject it "
+             "was filed under.")
+    st.write("The cyber-attack on the British Library in 2023 took EThOS offline for a long time, "
+             "so the record links in this app may not open. The abstracts in the sample are also cut at "
+             "about 1,200 characters, so long abstracts end in the middle of a sentence.")
+
+    a1, a2 = st.columns(2)
+    with a1:
+        st.markdown("**Theses by decade**")
+        decades = docs["Decade"].value_counts().sort_index()
+        fig_dec = px.bar(x=decades.index, y=decades.values, color_discrete_sequence=[GREEN])
+        fig_dec.update_layout(height=320, paper_bgcolor=PAPER, plot_bgcolor=PAPER, font=dict(color=INK),
+                              xaxis=dict(title=""), yaxis=dict(title="", gridcolor=LINE),
+                              margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(fig_dec, width="stretch")
+    with a2:
+        st.markdown("**Universities with the most theses**")
+        top_unis = docs["Institution"].value_counts().head(10)
+        st.plotly_chart(bar_chart(top_unis, 320), width="stretch")
+
+    st.subheader("How libraries sort theses", anchor=False)
+    st.write("Every thesis in the sample carries a Dewey Decimal Classification (DDC) number. Dewey divides all "
+             "knowledge into ten main classes, numbered 000 to 900, and each class splits into narrower and "
+             "narrower subjects. Our sample uses three of the ten classes, and we read the labels at three levels: "
+             "the main class, a middle group, and a detailed subject.")
+
+    dewey = docs.groupby(["ddc1", "ddc2"]).size().reset_index(name="Theses")
+    dewey.columns = ["Main class (ddc1)", "Group (ddc2)", "Theses"]
+    st.dataframe(dewey, hide_index=True, width="stretch")
+
+    st.markdown("**Main class, group and detailed subject**")
+    tree = docs.groupby(["ddc1", "ddc2", "ddc3"]).size().reset_index(name="theses")
+    tree["ddc3"] = np.where(tree["theses"] < 60, "Other subjects", tree["ddc3"])
+    tree = tree.groupby(["ddc1", "ddc2", "ddc3"])["theses"].sum().reset_index()
+    fig_tree = px.sunburst(tree, path=["ddc1", "ddc2", "ddc3"], values="theses", color="ddc1",
+                           color_discrete_sequence=COLORS)
+    fig_tree.update_layout(height=520, paper_bgcolor=PAPER, font=dict(color=INK), margin=dict(l=10, r=10, t=10, b=10))
+    st.plotly_chart(fig_tree, width="stretch")
+    st.write("Click a segment to zoom into it, and click the centre to go back. The ancient world gets its own group "
+             "because Dewey files history before about 499 AD under 930 to 939, apart from later history.")
+
+    st.write("In Ukraine libraries use a different system, the Universal Decimal Classification (UDC), which grew out "
+             "of Dewey in the 1890s. The two share the idea of decimal subjects, but their numbers do not match, "
+             "so this project only uses Dewey.")
+
+    st.subheader("Sources", anchor=False)
+    st.markdown(
+        "- Jonathan Reades and Jennie Williams, "
+        "[Clustering and Visualising Documents using Word Embeddings](https://doi.org/10.46430/phen0111), "
+        "Programming Historian, 2023\n"
+        "- Jonathan Reades and Jennie Williams, "
+        "[Dataset to accompany Clustering and Visualising Documents using Word Embeddings](https://zenodo.org/records/7948908), "
+        "Zenodo, 2023\n"
+        "- [EThOS, British Library](https://ethos.bl.uk)\n"
+        "- [Dewey Decimal Classification, EBSCO](https://www.ebsco.com/research-starters/history/dewey-decimal-classification-ddc/)"
+    )
