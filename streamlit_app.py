@@ -125,7 +125,10 @@ c1.caption(f"Universities  \n**{docs['Institution'].nunique()}**")
 c2.caption(f"Years  \n**{decades[0]} to {decades[-1]}**")
 c3.caption(f"Library groups  \n**{len(groups)}**")
 
-tab_map = st.tabs(["Map"])[0]
+STOPWORDS = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it",
+             "of", "on", "or", "that", "the", "to", "with", "this", "was", "were", "has", "have"}
+
+tab_map, tab_list = st.tabs(["Map", "Search"])
 
 with tab_map:
     left, right = st.columns([1, 3])
@@ -232,3 +235,72 @@ with tab_map:
                     st.markdown(f"**Cluster {row.cluster}**")
                     st.caption(f"{row.size:,} theses, {share:.0%} {top_groups.index[0]}")
                     st.image(make_word_cloud(weights, COLORS[row.cluster % len(COLORS)]))
+
+@st.cache_resource
+def load_tfidf():
+    with open(DATA / "tfidf_vocab.json") as f:
+        vocab = json.load(f)
+    word_index = {word: i for i, word in enumerate(vocab)}
+    idf = np.load(DATA / "tfidf_idf.npy")
+    svd = np.load(DATA / "tfidf_svd.npy").astype(np.float32)
+    return word_index, idf, svd
+
+
+def text_to_vector(text):
+    word_index, idf, svd = load_tfidf()
+    words = []
+    for word in re.findall(r"[a-z]+", text.lower()):
+        if word in STOPWORDS:
+            continue
+        if word not in word_index and word.endswith("s") and word[:-1] in word_index:
+            word = word[:-1]
+        words.append(word)
+    tokens = words + [a + "_" + b for a, b in zip(words, words[1:])]
+    counts = Counter(t for t in tokens if t in word_index)
+    if not counts:
+        return None
+    vector = np.zeros(len(word_index), dtype=np.float32)
+    for word, n in counts.items():
+        vector[word_index[word]] = (1 + np.log(n)) * idf[word_index[word]]
+    vector = vector / np.linalg.norm(vector)
+    reduced = svd @ vector
+    return reduced / np.linalg.norm(reduced)
+
+
+with tab_list:
+    query = st.text_area("Topic or abstract", height=120,
+                         placeholder="e.g. land charters of medieval monasteries")
+    f1, f2 = st.columns([3, 1])
+    group_filter = f1.multiselect("Library group", groups)
+    n_results = f2.slider("How many results", 5, 30, 10)
+
+    results = []
+    scores = None
+    if query.strip():
+        query_vector = text_to_vector(query)
+        if query_vector is not None:
+            scores = load_vectors("tfidf") @ query_vector
+            if group_filter:
+                scores = np.where(docs["ddc2"].isin(group_filter), scores, -1)
+            results = list(np.argsort(-scores)[:n_results])
+
+    if "Abstract" in docs.columns:
+        abstract_col = "Abstract"
+    else:
+        abstract_col = "abstract_snippet"
+
+    if not query.strip():
+        st.write("Type a topic or paste an abstract above. The closest theses show up here.")
+    elif not results:
+        st.warning("None of these words are in the theses' vocabulary, so there is nothing to compare. Try more general words.")
+    else:
+        found = docs.iloc[results].copy()
+        found["similarity"] = scores[results].round(3)
+        for row in found.itertuples():
+            item(row.Title,
+                 f"{row.Institution}, {row.Decade} · {row.ddc2} · similarity {row.similarity:.3f}{link(row.EThOS_URL)}",
+                 f"<i>{row.key_terms}</i>")
+            with st.expander("Abstract"):
+                st.write(getattr(row, abstract_col))
+        columns = ["doc_id", "Title", "Institution", "Decade", "ddc2", "EThOS_URL", "similarity"]
+        st.download_button("Download the list (CSV)", found[columns].to_csv(index=False), "reading_list.csv", "text/csv")
