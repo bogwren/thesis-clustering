@@ -161,3 +161,74 @@ with tab_map:
         same = majority_label(cluster_col) == docs["ddc2"]
         labels = pd.Series(np.where(same, "agrees", "disagrees"), index=docs.index)
         labels[docs[cluster_col] == -1] = "noise"
+
+    color_of = {}
+    if color_by == "Cluster":
+        for c in docs[cluster_col].unique():
+            if c != -1:
+                color_of[f"{c}: {cluster_names.get(c, '')}"] = COLORS[c % len(COLORS)]
+    else:
+        for i, label in enumerate(sorted(labels.unique())):
+            color_of[label] = COLORS[i % len(COLORS)]
+    color_of["noise"] = PALE
+    color_of["agrees"] = PALE
+    color_of["disagrees"] = RED
+
+    first = decades.index(decade_range[0])
+    last = decades.index(decade_range[1])
+    visible = docs["Decade"].isin(decades[first:last + 1])
+    x = docs[f"x_{rep}"]
+    y = docs[f"y_{rep}"]
+
+    fig = go.Figure()
+    if (~visible).any():
+        fig.add_trace(go.Scattergl(x=x[~visible], y=y[~visible], mode="markers", name="other decades",
+                                   marker=dict(size=dot_size, color="#E6DCC6"), hoverinfo="skip"))
+    for label in sorted(labels.unique()):
+        part = docs[(labels == label) & visible]
+        if len(part) == 0:
+            continue
+        fig.add_trace(go.Scattergl(
+            x=part[f"x_{rep}"], y=part[f"y_{rep}"], mode="markers", name=f"{label} ({len(part)})",
+            marker=dict(size=dot_size, color=color_of[label], opacity=0.8),
+            text=part["Title"], customdata=part[["Institution", "Decade", "key_terms"]],
+            hovertemplate="<b>%{text}</b><br>%{customdata[0]}, %{customdata[1]}<br><i>%{customdata[2]}</i><extra></extra>"))
+
+    if color_by == "Cluster":
+        for c, name in cluster_names.items():
+            in_cluster = docs[cluster_col] == c
+            if in_cluster.sum() > 20:
+                fig.add_annotation(x=x[in_cluster].median(), y=y[in_cluster].median(), text=name, showarrow=False,
+                                   font=dict(color=INK, size=13), bgcolor=CARD, bordercolor=LINE)
+
+    if color_by == "Agreement with library" and cases is not None:
+        reviewed = docs[docs["doc_id"].astype(str).isin(cases["doc_id"].astype(str))]
+        fig.add_trace(go.Scatter(x=reviewed[f"x_{rep}"], y=reviewed[f"y_{rep}"], mode="markers", name="reviewed by hand",
+                                 marker=dict(size=13, symbol="diamond", color=GOLD, line=dict(color="white", width=1)),
+                                 text=reviewed["Title"], hovertemplate="<b>%{text}</b><extra></extra>"))
+
+    fig.update_layout(height=640, margin=dict(l=0, r=0, t=10, b=0),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      xaxis=dict(visible=False), yaxis=dict(visible=False, scaleanchor="x"),
+                      legend=dict(itemsizing="constant"), font=dict(color=INK))
+    right.plotly_chart(fig, width="stretch")
+    if color_by == "Agreement with library":
+        share = (labels == "disagrees").mean()
+        right.caption(f"For {share:.0%} of theses, the most common library group in their cluster is a different one.")
+    right.caption("Each dot is a thesis. Theses with similar abstracts end up close together, but the distances themselves don't mean much.")
+
+    if use_clusters:
+        st.subheader("Top words per cluster", anchor=False)
+        rows = list(cluster_terms.itertuples())
+        for start in range(0, len(rows), 3):
+            cols = st.columns(3, gap="large")
+            for col, row in zip(cols, rows[start:start + 3]):
+                in_cluster = docs[docs[cluster_col] == row.cluster]
+                top_groups = in_cluster["ddc2"].value_counts()
+                share = top_groups.iloc[0] / len(in_cluster)
+                words = [w.strip() for w in row.terms.split(",")]
+                weights = {word: len(words) - j for j, word in enumerate(words)}
+                with col.container(border=True):
+                    st.markdown(f"**Cluster {row.cluster}**")
+                    st.caption(f"{row.size:,} theses, {share:.0%} {top_groups.index[0]}")
+                    st.image(make_word_cloud(weights, COLORS[row.cluster % len(COLORS)]))
