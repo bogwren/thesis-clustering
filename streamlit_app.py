@@ -301,6 +301,9 @@ with tab_list:
                  f"{row.Institution}, {row.Decade} · {row.ddc2} · similarity {row.similarity:.3f}{link(row.EThOS_URL)}",
                  f"<i>{row.key_terms}</i>")
             with st.expander("Abstract"):
-                st.write(getattr(row, abstract_col))
+                text = getattr(row, abstract_col)
+                if len(text) >= 1200:
+                    text = text + " …"
+                st.write(text)
         columns = ["doc_id", "Title", "Institution", "Decade", "ddc2", "EThOS_URL", "similarity"]
         st.download_button("Download the list (CSV)", found[columns].to_csv(index=False), "reading_list.csv", "text/csv")
